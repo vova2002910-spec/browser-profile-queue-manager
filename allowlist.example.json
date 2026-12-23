@@ -1,0 +1,25 @@
+{
+  "profiles": [
+    {
+      "id": "qa-profile-01",
+      "label": "QA окружение 1",
+      "proxyHost": "127.0.0.1",
+      "proxyPort": 8080,
+      "proxyType": "http",
+      "enabledForQueue": true
+    },
+    {
+      "id": "qa-profile-02",
+      "label": "QA окружение 2",
+      "proxyHost": "127.0.0.1",
+      "proxyPort": 8081,
+      "proxyType": "socks5",
+      "enabledForQueue": true
+    },
+    {
+      "id": "qa-profile-03",
+      "label": "QA окружение 3",
+      "enabledForQueue": true
+    }
+  ]
+}
