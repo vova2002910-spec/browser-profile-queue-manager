@@ -96,7 +96,7 @@ export class QueueScheduler {
     }
 
     for (const task of tasks) {
-      this.deps.guard.assertProfileAllowed(task.profileId, batchId)
+      this.deps.guard.allowlistGuard(task.profileId, batchId)
       const profile = this.deps.allowlist.get(task.profileId)
       if (!profile?.enabledForQueue) {
         throw new Error(`Профиль ${task.profileId} выключен для очереди`)
@@ -347,7 +347,7 @@ export class QueueScheduler {
     if (this.activeProfiles.size >= MAX_CONCURRENCY) {
       throw new Error('Превышен лимит одновременных окон')
     }
-    this.deps.guard.assertProfileAllowed(task.profileId, task.batchId)
+    this.deps.guard.allowlistGuard(task.profileId, task.batchId)
     this.activeProfiles.add(task.profileId)
     this.assignSlot(slot, task)
     this.emit()

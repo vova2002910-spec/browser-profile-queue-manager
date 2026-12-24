@@ -40,6 +40,10 @@ class TrackingBrowserClient implements BrowserApi {
     return this.inner.isProfileActive(profileId, batchId)
   }
 
+  connectPuppeteer(profileId: string, batchId?: string | null, wsUrl?: string): Promise<void> {
+    return this.inner.connectPuppeteer(profileId, batchId, wsUrl)
+  }
+
   async waitUntilClosed(profileId: string, batchId?: string | null, timeoutMs?: number): Promise<void> {
     await this.inner.waitUntilClosed(profileId, batchId, timeoutMs)
     this.active.delete(profileId)

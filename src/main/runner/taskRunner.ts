@@ -69,7 +69,7 @@ export class TaskRunner {
     }
 
     try {
-      this.deps.guard.assertProfileAllowed(task.profileId, task.batchId)
+      this.deps.guard.allowlistGuard(task.profileId, task.batchId)
       setStatus('CHECKING_PROXY', { startedAt: new Date().toISOString(), errorMessage: null })
 
       if (settings.verifyProxyBeforeStart) {
@@ -117,6 +117,7 @@ export class TaskRunner {
       })
 
       await browser.startProfile(task.profileId, task.batchId)
+      await browser.connectPuppeteer(task.profileId, task.batchId)
       task = this.deps.queue.updateTask(task.id, { status: 'RUNNING', plannedDurationSec })
       emit(task)
 
@@ -198,7 +199,7 @@ export class TaskRunner {
     browser: BrowserApi,
     dryRun: boolean
   ): Promise<void> {
-    this.deps.guard.assertProfileAllowed(profileId, batchId)
+    this.deps.guard.allowlistGuard(profileId, batchId)
     this.deps.logs.insert({
       level: 'WARN',
       profileId,
@@ -216,7 +217,7 @@ export class TaskRunner {
   }
 
   private requireAllowedProfile(task: Task): AllowedProfile {
-    this.deps.guard.assertProfileAllowed(task.profileId, task.batchId)
+    this.deps.guard.allowlistGuard(task.profileId, task.batchId)
     const profile = this.deps.allowlist.get(task.profileId)
     if (!profile) {
       throw new Error(`Профиль ${task.profileId} отсутствует в allowed_profiles`)

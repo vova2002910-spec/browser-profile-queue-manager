@@ -18,6 +18,7 @@ const TONES: Record<string, string> = {
   INFO: 'bg-sky-500/20 text-sky-300',
   WARN: 'bg-amber-500/20 text-amber-300',
   GUARD_BLOCK: 'bg-fuchsia-500/20 text-fuchsia-300',
+  BLOCKED_BY_ALLOWLIST: 'bg-fuchsia-500/20 text-fuchsia-300',
   ok: 'bg-emerald-500/20 text-emerald-300',
   fail: 'bg-rose-500/20 text-rose-300',
   unknown: 'bg-slate-700 text-slate-300'

@@ -11,7 +11,7 @@ export type TaskStatus =
   | 'SKIPPED'
   | 'ERROR'
 
-export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'GUARD_BLOCK'
+export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'GUARD_BLOCK' | 'BLOCKED_BY_ALLOWLIST'
 
 export type ProxyType = 'http' | 'https' | 'socks5'
 

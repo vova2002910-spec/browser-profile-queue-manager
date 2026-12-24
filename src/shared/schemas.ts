@@ -97,7 +97,7 @@ export const batchIdSchema = z.object({
 })
 
 export const logFilterSchema = z.object({
-  level: z.enum(['ALL', 'INFO', 'WARN', 'ERROR', 'GUARD_BLOCK']).optional(),
+  level: z.enum(['ALL', 'INFO', 'WARN', 'ERROR', 'GUARD_BLOCK', 'BLOCKED_BY_ALLOWLIST']).optional(),
   category: z.string().max(64).optional(),
   profileId: z.string().max(128).optional(),
   batchId: z.string().max(128).optional(),

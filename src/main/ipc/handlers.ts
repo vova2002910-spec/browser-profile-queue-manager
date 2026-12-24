@@ -135,7 +135,7 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
   ipcMain.handle(IPC_CHANNELS.profilesUpdate, (_event, payload: unknown) =>
     wrap(() => {
       const input = profileUpsertSchema.parse(payload)
-      runtime.guard.assertProfileAllowed(input.id)
+      runtime.guard.allowlistGuard(input.id)
       const saved = runtime.allowlist.upsert(input)
       runtime.logs.insert({
         level: 'INFO',
@@ -150,7 +150,7 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
   ipcMain.handle(IPC_CHANNELS.profilesRemove, (_event, payload: unknown) =>
     wrap(() => {
       const { id } = profileRemoveSchema.parse(payload)
-      runtime.guard.assertProfileAllowed(id)
+      runtime.guard.allowlistGuard(id)
       if (runtime.scheduler.isRunning()) {
         throw new Error('Нельзя удалять профили во время выполнения очереди')
       }
@@ -195,7 +195,7 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
       const client = new BrowserClient(runtime.guard, () => runtime.settings.get())
       const results: ProfileMetadataSyncResult[] = []
       for (const id of ids) {
-        runtime.guard.assertProfileAllowed(id)
+        runtime.guard.allowlistGuard(id)
         try {
           const meta = await client.queryProfileMetadata(id)
           const current = runtime.allowlist.get(id)
@@ -250,7 +250,7 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
   ipcMain.handle(IPC_CHANNELS.profilesCheckProxy, (_event, payload: unknown) =>
     wrap(async () => {
       const { id } = profileCheckProxySchema.parse(payload)
-      runtime.guard.assertProfileAllowed(id)
+      runtime.guard.allowlistGuard(id)
       const profile = runtime.allowlist.get(id)
       if (!profile) {
         throw new Error(`Профиль ${id} не найден`)
@@ -291,7 +291,7 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
     wrap(() => {
       const input = createBatchSchema.parse(payload)
       for (const profileId of input.profileIds) {
-        runtime.guard.assertProfileAllowed(profileId)
+        runtime.guard.allowlistGuard(profileId)
         const profile = runtime.allowlist.get(profileId)
         if (!profile?.enabledForQueue) {
           throw new Error(`Профиль ${profileId} выключен для очереди`)

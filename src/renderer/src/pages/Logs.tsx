@@ -13,7 +13,7 @@ export function LogsPage(): JSX.Element {
 
   const visible = useMemo(() => {
     return logs.filter((entry) => {
-      if (tab === 'guard' && entry.level !== 'GUARD_BLOCK') return false
+      if (tab === 'guard' && entry.level !== 'GUARD_BLOCK' && entry.level !== 'BLOCKED_BY_ALLOWLIST') return false
       if (tab === 'live' && level !== 'ALL' && entry.level !== level) return false
       if (search && !`${entry.message} ${entry.profileId ?? ''} ${entry.category}`.toLowerCase().includes(search.toLowerCase())) {
         return false
@@ -24,7 +24,7 @@ export function LogsPage(): JSX.Element {
 
   const exportLogs = async (format: 'json' | 'csv'): Promise<void> => {
     try {
-      const filter = tab === 'guard' ? { level: 'GUARD_BLOCK' as const, search, limit: 5000 } : { level, search, limit: 5000 }
+      const filter = tab === 'guard' ? { search: search || 'BLOCKED_BY_ALLOWLIST', limit: 5000 } : { level, search, limit: 5000 }
       const content = await window.api.logs.export(format, filter)
       const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/csv' })
       const url = URL.createObjectURL(blob)
@@ -43,7 +43,7 @@ export function LogsPage(): JSX.Element {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-white">Журнал</h1>
-          <p className="mt-1 text-sm text-slate-400">Live-события очереди и отдельная вкладка блокировок GUARD.</p>
+          <p className="mt-1 text-sm text-slate-400">Live-события очереди и отдельная вкладка блокировок BLOCKED_BY_ALLOWLIST.</p>
         </div>
         <div className="flex gap-2">
           <button
@@ -76,7 +76,7 @@ export function LogsPage(): JSX.Element {
           onClick={() => setTab('guard')}
           className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'guard' ? 'bg-fuchsia-600 text-white' : 'bg-slate-800 text-slate-300'}`}
         >
-          GUARD
+          ALLOWLIST
         </button>
         {tab === 'live' ? (
           <select
@@ -89,6 +89,7 @@ export function LogsPage(): JSX.Element {
             <option value="WARN">WARN</option>
             <option value="ERROR">ERROR</option>
             <option value="GUARD_BLOCK">GUARD_BLOCK</option>
+            <option value="BLOCKED_BY_ALLOWLIST">BLOCKED_BY_ALLOWLIST</option>
           </select>
         ) : null}
         <input

@@ -7,6 +7,12 @@ import {
 } from '../../shared/constants'
 import type { ApiPingResult, AppSettings, ProxyType } from '../../shared/types'
 import type { AllowlistGuard } from './allowlistGuard'
+import {
+  connectGuardedPuppeteerSocket,
+  defaultOpenPuppeteerSocket,
+  type PuppeteerSocket,
+  type PuppeteerSocketFactory
+} from './puppeteerSocket'
 
 export interface ProfileMetadata {
   profileId: string
@@ -26,6 +32,7 @@ export interface BrowserApi {
   stopProfile(profileId: string, batchId?: string | null): Promise<void>
   isProfileActive(profileId: string, batchId?: string | null): Promise<boolean>
   waitUntilClosed(profileId: string, batchId?: string | null, timeoutMs?: number): Promise<void>
+  connectPuppeteer(profileId: string, batchId?: string | null, wsUrl?: string): Promise<void>
 }
 
 interface AdsPowerResponse<T> {
@@ -34,14 +41,30 @@ interface AdsPowerResponse<T> {
   data?: T
 }
 
+interface StartBrowserData {
+  ws?: {
+    puppeteer?: string
+    selenium?: string
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function isListEndpoint(path: string): boolean {
+  const normalized = path.split('?')[0]?.replace(/\/+$/, '') ?? path
+  return normalized.endsWith('/list') || normalized.includes('/user/list') || normalized.includes('/browser-profile/list')
+}
+
 export class BrowserClient implements BrowserApi {
+  private readonly puppeteerWs = new Map<string, string>()
+  private readonly openSockets = new Map<string, PuppeteerSocket>()
+
   constructor(
     private readonly guard: AllowlistGuard,
-    private readonly getSettings: () => AppSettings
+    private readonly getSettings: () => AppSettings,
+    private readonly openSocket: PuppeteerSocketFactory = defaultOpenPuppeteerSocket
   ) {}
 
   async ping(): Promise<ApiPingResult> {
@@ -57,25 +80,40 @@ export class BrowserClient implements BrowserApi {
   }
 
   async startProfile(profileId: string, batchId?: string | null): Promise<void> {
-    this.guard.assertProfileAllowed(profileId, batchId)
-    const payload = await this.request('GET', '/api/v1/browser/start', { user_id: profileId })
+    this.guard.allowlistGuard(profileId, batchId)
+    const payload = await this.request<StartBrowserData>('GET', '/api/v1/browser/start', {
+      userId: profileId,
+      batchId,
+      query: { user_id: profileId }
+    })
     if (payload.code !== 0) {
       throw new Error(payload.msg || `Не удалось запустить профиль ${profileId}`)
+    }
+    const wsUrl = payload.data?.ws?.puppeteer?.trim()
+    if (wsUrl) {
+      this.puppeteerWs.set(profileId, wsUrl)
     }
   }
 
   async stopProfile(profileId: string, batchId?: string | null): Promise<void> {
-    this.guard.assertProfileAllowed(profileId, batchId)
-    const payload = await this.request('GET', '/api/v1/browser/stop', { user_id: profileId })
+    this.guard.allowlistGuard(profileId, batchId)
+    this.closePuppeteerSocket(profileId)
+    const payload = await this.request('GET', '/api/v1/browser/stop', {
+      userId: profileId,
+      batchId,
+      query: { user_id: profileId }
+    })
     if (payload.code !== 0) {
       throw new Error(payload.msg || `Не удалось закрыть профиль ${profileId}`)
     }
   }
 
   async isProfileActive(profileId: string, batchId?: string | null): Promise<boolean> {
-    this.guard.assertProfileAllowed(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
     const payload = await this.request<{ status?: string }>('GET', '/api/v1/browser/active', {
-      user_id: profileId
+      userId: profileId,
+      batchId,
+      query: { user_id: profileId }
     })
     if (payload.code !== 0) {
       throw new Error(payload.msg || `Не удалось получить статус профиля ${profileId}`)
@@ -88,78 +126,38 @@ export class BrowserClient implements BrowserApi {
   }
 
   async queryProfileMetadata(profileId: string): Promise<ProfileMetadata> {
-    this.guard.assertProfileAllowed(profileId)
-
-    let name: string | null = null
-    let ip: string | null = null
-    let proxyHost: string | null = null
-    let proxyPort: number | null = null
-    let proxyType: ProxyType | null = null
-    let proxyUser: string | null = null
-    let proxyPass: string | null = null
-
-    let found = false
-    try {
-      const v2 = await this.request<{
-        list?: Array<{
-          profile_id?: string
-          name?: string
-          ip?: string
-          user_proxy_config?: {
-            proxy_type?: string
-            proxy_host?: string
-            proxy_port?: string | number
-            proxy_user?: string
-            proxy_password?: string
-          }
-        }>
-      }>('POST', '/api/v2/browser-profile/list', undefined, {
-        profile_id: [profileId],
-        page: 1,
-        limit: 1
-      })
-      const row = v2.data?.list?.find((item) => item.profile_id === profileId)
-      if (v2.code === 0 && row) {
-        found = true
-        name = row.name?.trim() || null
-        ip = row.ip?.trim() || null
-        const proxy = row.user_proxy_config
-        if (proxy?.proxy_host) {
-          proxyHost = proxy.proxy_host
-          proxyPort = proxy.proxy_port ? Number(proxy.proxy_port) : null
-          proxyType = normalizeProxyType(proxy.proxy_type)
-          proxyUser = proxy.proxy_user ?? null
-          proxyPass = proxy.proxy_password ?? null
-        }
-      }
-    } catch {
-      found = false
-    }
-
-    if (!found) {
-      const v1 = await this.request<{
-        list?: Array<{ user_id?: string; name?: string; ip?: string }>
-      }>('GET', '/api/v1/user/list', { user_id: profileId, page: '1', page_size: '1' })
-      const row = v1.data?.list?.find((item) => item.user_id === profileId)
-      if (v1.code !== 0 || !row) {
-        throw new Error(v1.msg || `Профиль ${profileId} не найден в Local API`)
-      }
-      name = row.name?.trim() || null
-      ip = row.ip?.trim() || null
-    }
-
+    this.guard.allowlistGuard(profileId)
     const active = await this.isProfileActive(profileId)
     return {
       profileId,
-      name,
+      name: null,
       status: active ? 'Active' : 'Inactive',
-      ip,
-      proxyHost,
-      proxyPort,
-      proxyType,
-      proxyUser,
-      proxyPass
+      ip: null,
+      proxyHost: null,
+      proxyPort: null,
+      proxyType: null,
+      proxyUser: null,
+      proxyPass: null
     }
+  }
+
+  async connectPuppeteer(profileId: string, batchId?: string | null, wsUrl?: string): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+    const resolved = (wsUrl ?? this.puppeteerWs.get(profileId) ?? '').trim()
+    if (!resolved) {
+      return
+    }
+    this.closePuppeteerSocket(profileId)
+    const socket = await connectGuardedPuppeteerSocket(
+      this.guard,
+      profileId,
+      resolved,
+      batchId,
+      this.openSocket
+    )
+    this.openSockets.set(profileId, socket)
+    socket.close()
+    this.openSockets.delete(profileId)
   }
 
   async waitUntilClosed(
@@ -167,7 +165,7 @@ export class BrowserClient implements BrowserApi {
     batchId?: string | null,
     timeoutMs = CLOSE_WAIT_TIMEOUT_MS
   ): Promise<void> {
-    this.guard.assertProfileAllowed(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       const active = await this.isProfileActive(profileId, batchId)
@@ -179,16 +177,40 @@ export class BrowserClient implements BrowserApi {
     throw new Error(`Профиль ${profileId} не закрылся за ${timeoutMs} мс`)
   }
 
+  private closePuppeteerSocket(profileId: string): void {
+    const socket = this.openSockets.get(profileId)
+    if (socket) {
+      socket.close()
+      this.openSockets.delete(profileId)
+    }
+    this.puppeteerWs.delete(profileId)
+  }
+
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
-    query?: Record<string, string>,
-    body?: Record<string, unknown>
+    options?: {
+      userId?: string
+      batchId?: string | null
+      query?: Record<string, string>
+      body?: Record<string, unknown>
+    }
   ): Promise<AdsPowerResponse<T>> {
+    if (isListEndpoint(path)) {
+      throw new Error('Списочные эндпоинты Local API запрещены')
+    }
+
+    if (path !== '/status') {
+      if (!options?.userId) {
+        throw new Error('Запрос Local API без user_id запрещён')
+      }
+      this.guard.allowlistGuard(options.userId, options.batchId)
+    }
+
     const settings = this.getSettings()
     const url = new URL(path, settings.apiBaseUrl.endsWith('/') ? settings.apiBaseUrl : `${settings.apiBaseUrl}/`)
-    if (query) {
-      for (const [key, value] of Object.entries(query)) {
+    if (options?.query) {
+      for (const [key, value] of Object.entries(options.query)) {
         url.searchParams.set(key, value)
       }
     }
@@ -199,7 +221,7 @@ export class BrowserClient implements BrowserApi {
       const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS)
       try {
         const headers: Record<string, string> = { Accept: 'application/json' }
-        if (body) {
+        if (options?.body) {
           headers['Content-Type'] = 'application/json'
         }
         if (settings.apiKey.trim()) {
@@ -208,7 +230,7 @@ export class BrowserClient implements BrowserApi {
         const response = await fetch(url, {
           method,
           headers,
-          body: body ? JSON.stringify(body) : undefined,
+          body: options?.body ? JSON.stringify(options.body) : undefined,
           signal: controller.signal
         })
         if (!response.ok) {
@@ -229,35 +251,40 @@ export class BrowserClient implements BrowserApi {
   }
 }
 
-function normalizeProxyType(value: string | undefined): ProxyType | null {
-  if (value === 'http' || value === 'https' || value === 'socks5') {
-    return value
-  }
-  return null
-}
-
 export class DryRunBrowserClient implements BrowserApi {
   private readonly active = new Set<string>()
+  readonly puppeteerConnects: string[] = []
 
-  constructor(private readonly guard: AllowlistGuard) {}
+  constructor(
+    private readonly guard: AllowlistGuard,
+    private readonly openSocket?: PuppeteerSocketFactory
+  ) {}
 
   async ping(): Promise<ApiPingResult> {
     return { ok: true, message: 'Dry-Run: Local API не вызывается' }
   }
 
   async startProfile(profileId: string, batchId?: string | null): Promise<void> {
-    this.guard.assertProfileAllowed(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
     this.active.add(profileId)
   }
 
   async stopProfile(profileId: string, batchId?: string | null): Promise<void> {
-    this.guard.assertProfileAllowed(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
     this.active.delete(profileId)
   }
 
   async isProfileActive(profileId: string, batchId?: string | null): Promise<boolean> {
-    this.guard.assertProfileAllowed(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
     return this.active.has(profileId)
+  }
+
+  async connectPuppeteer(profileId: string, batchId?: string | null, wsUrl?: string): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+    if (this.openSocket && wsUrl) {
+      await connectGuardedPuppeteerSocket(this.guard, profileId, wsUrl, batchId, this.openSocket)
+    }
+    this.puppeteerConnects.push(profileId)
   }
 
   async waitUntilClosed(
@@ -265,7 +292,7 @@ export class DryRunBrowserClient implements BrowserApi {
     batchId?: string | null,
     _timeoutMs?: number
   ): Promise<void> {
-    this.guard.assertProfileAllowed(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
     if (this.active.has(profileId)) {
       throw new Error(`Dry-Run: профиль ${profileId} всё ещё активен`)
     }
