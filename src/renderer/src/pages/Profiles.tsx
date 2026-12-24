@@ -1,7 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { DEFAULT_SCREENSHOT_ID_REGEX } from '../../../shared/constants'
+import { applyCandidateEdits, parseScreenshotText } from '../../../shared/screenshotParser'
 import type { AllowedProfile, ProxyType } from '../../../shared/types'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import {
+  ScreenshotImportDialog,
+  type EditableCandidate
+} from '../components/ScreenshotImportDialog'
 import { StatusBadge } from '../components/StatusBadge'
+import { recognizeScreenshot } from '../ocr/localOcr'
 import { useAppStore } from '../store/useAppStore'
 
 const emptyForm = {
@@ -17,11 +24,88 @@ const emptyForm = {
 
 export function ProfilesPage(): JSX.Element {
   const profiles = useAppStore((state) => state.profiles)
+  const settings = useAppStore((state) => state.settings)
   const refreshProfiles = useAppStore((state) => state.refreshProfiles)
   const setError = useAppStore((state) => state.setError)
   const [form, setForm] = useState(emptyForm)
   const [importText, setImportText] = useState('')
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const [regex, setRegex] = useState(settings?.screenshotIdRegex ?? DEFAULT_SCREENSHOT_ID_REGEX)
+  const [ocrBusy, setOcrBusy] = useState(false)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [ocrText, setOcrText] = useState('')
+  const [candidates, setCandidates] = useState<EditableCandidate[]>([])
+  const [modalOpen, setModalOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [importedIds, setImportedIds] = useState<string[]>([])
+  const [apiAvailable, setApiAvailable] = useState(false)
+  const [syncMessage, setSyncMessage] = useState('')
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (settings?.screenshotIdRegex) {
+      setRegex(settings.screenshotIdRegex)
+    }
+  }, [settings?.screenshotIdRegex])
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent): void => {
+      const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith('image/'))
+      if (file) {
+        event.preventDefault()
+        void handleScreenshot(file)
+      }
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [regex])
+
+  const handleScreenshot = async (file: File): Promise<void> => {
+    if (!['image/png', 'image/jpeg', 'image/jpg'].includes(file.type) && !/\.(png|jpe?g)$/i.test(file.name)) {
+      setError('Поддерживаются только PNG и JPG')
+      return
+    }
+    setOcrBusy(true)
+    setError(null)
+    try {
+      const url = URL.createObjectURL(file)
+      setPreviewUrl((current) => {
+        if (current) URL.revokeObjectURL(current)
+        return url
+      })
+      const text = await recognizeScreenshot(file)
+      const parsed = parseScreenshotText(text, regex)
+      setOcrText(text)
+      setCandidates(parsed.map((item) => ({ ...item, selected: false })))
+      setModalOpen(true)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Локальный OCR не удался')
+    } finally {
+      setOcrBusy(false)
+    }
+  }
+
+  const confirmImport = async (): Promise<void> => {
+    const items = applyCandidateEdits(candidates)
+    if (items.length === 0) {
+      setError('Не выбрано ни одного profile_id')
+      return
+    }
+    setConfirming(true)
+    try {
+      const saved = await window.api.profiles.confirmScreenshot(items)
+      setImportedIds(saved.map((item) => item.id))
+      setModalOpen(false)
+      await refreshProfiles()
+      const availability = await window.api.api.availability()
+      setApiAvailable(availability.ok)
+      setSyncMessage('')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Импорт из скриншота не удался')
+    } finally {
+      setConfirming(false)
+    }
+  }
 
   const save = async (): Promise<void> => {
     try {
@@ -68,6 +152,83 @@ export function ProfilesPage(): JSX.Element {
         <p className="mt-1 text-sm text-slate-400">
           Очередь и Local API принимают только profile_id из таблицы allowed_profiles.
         </p>
+      </div>
+
+      <div
+        className="rounded-2xl border border-dashed border-slate-700 bg-slate-900/80 p-5"
+        onDragOver={(event) => {
+          event.preventDefault()
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          const file = [...event.dataTransfer.files].find((item) => item.type.startsWith('image/') || /\.(png|jpe?g)$/i.test(item.name))
+          if (file) {
+            void handleScreenshot(file)
+          }
+        }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-slate-300">Импорт из скриншота</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              PNG, JPG или Ctrl+V. OCR выполняется только локально через tesseract.js, скриншот никуда не отправляется.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="rounded-lg bg-fuchsia-600 px-4 py-2 text-sm font-medium text-white hover:bg-fuchsia-500"
+          >
+            {ocrBusy ? 'Распознавание…' : 'Импорт из скриншота'}
+          </button>
+        </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) {
+              void handleScreenshot(file)
+            }
+            event.target.value = ''
+          }}
+        />
+        <label className="mt-4 block text-sm text-slate-400">
+          Regex для profile_id
+          <input
+            value={regex}
+            onChange={(event) => setRegex(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100"
+          />
+        </label>
+        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/50 px-4 py-6 text-center text-sm text-slate-500">
+          Перетащите скриншот AdsPower сюда
+        </div>
+        {importedIds.length > 0 && apiAvailable ? (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+              onClick={() =>
+                void window.api.profiles
+                  .syncMetadata(importedIds)
+                  .then((results) => {
+                    const ok = results.filter((item) => item.ok).length
+                    setSyncMessage(`Синхронизировано ${ok} из ${results.length}`)
+                    return refreshProfiles()
+                  })
+                  .catch((error: unknown) =>
+                    setError(error instanceof Error ? error.message : 'Синхронизация метаданных не удалась')
+                  )
+              }
+            >
+              Синхронизировать метаданные
+            </button>
+            {syncMessage ? <span className="text-sm text-slate-400">{syncMessage}</span> : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
@@ -215,6 +376,17 @@ export function ProfilesPage(): JSX.Element {
           </tbody>
         </table>
       </div>
+
+      <ScreenshotImportDialog
+        open={modalOpen}
+        imageUrl={previewUrl}
+        ocrText={ocrText}
+        candidates={candidates}
+        confirming={confirming}
+        onChange={setCandidates}
+        onCancel={() => setModalOpen(false)}
+        onConfirm={() => void confirmImport()}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

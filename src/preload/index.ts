@@ -8,9 +8,11 @@ import type {
   CreateBatchInput,
   LogEntry,
   LogFilter,
+  ProfileMetadataSyncResult,
   ProfileUpsertInput,
   ProxyCheckResult,
   QueueSnapshot,
+  ScreenshotImportItem,
   Task
 } from '../shared/types'
 
@@ -34,6 +36,10 @@ const api = {
     remove: (id: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.profilesRemove, { id }),
     importText: (text: string): Promise<AllowedProfile[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.profilesImport, { text }),
+    confirmScreenshot: (items: ScreenshotImportItem[]): Promise<AllowedProfile[]> =>
+      ipcRenderer.invoke(IPC_CHANNELS.profilesConfirmScreenshot, { items }),
+    syncMetadata: (ids: string[]): Promise<ProfileMetadataSyncResult[]> =>
+      ipcRenderer.invoke(IPC_CHANNELS.profilesSyncMetadata, { ids }),
     checkProxy: (id: string): Promise<ProxyCheckResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.profilesCheckProxy, { id })
   },
@@ -63,7 +69,8 @@ const api = {
       ipcRenderer.invoke(IPC_CHANNELS.settingsSet, settings)
   },
   api: {
-    ping: (): Promise<ApiPingResult> => ipcRenderer.invoke(IPC_CHANNELS.apiPing)
+    ping: (): Promise<ApiPingResult> => ipcRenderer.invoke(IPC_CHANNELS.apiPing),
+    availability: (): Promise<ApiPingResult> => ipcRenderer.invoke(IPC_CHANNELS.apiAvailability)
   },
   onSnapshot: (listener: (snapshot: QueueSnapshot) => void): (() => void) =>
     subscribe(IPC_CHANNELS.eventSnapshot, listener),

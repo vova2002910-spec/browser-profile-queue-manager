@@ -5,8 +5,20 @@ import {
   HTTP_RETRY_DELAY_MS,
   HTTP_TIMEOUT_MS
 } from '../../shared/constants'
-import type { ApiPingResult, AppSettings } from '../../shared/types'
+import type { ApiPingResult, AppSettings, ProxyType } from '../../shared/types'
 import type { AllowlistGuard } from './allowlistGuard'
+
+export interface ProfileMetadata {
+  profileId: string
+  name: string | null
+  status: string | null
+  ip: string | null
+  proxyHost: string | null
+  proxyPort: number | null
+  proxyType: ProxyType | null
+  proxyUser: string | null
+  proxyPass: string | null
+}
 
 export interface BrowserApi {
   ping(): Promise<ApiPingResult>
@@ -71,6 +83,85 @@ export class BrowserClient implements BrowserApi {
     return payload.data?.status === 'Active'
   }
 
+  async probe(): Promise<ApiPingResult> {
+    return this.ping()
+  }
+
+  async queryProfileMetadata(profileId: string): Promise<ProfileMetadata> {
+    this.guard.assertProfileAllowed(profileId)
+
+    let name: string | null = null
+    let ip: string | null = null
+    let proxyHost: string | null = null
+    let proxyPort: number | null = null
+    let proxyType: ProxyType | null = null
+    let proxyUser: string | null = null
+    let proxyPass: string | null = null
+
+    let found = false
+    try {
+      const v2 = await this.request<{
+        list?: Array<{
+          profile_id?: string
+          name?: string
+          ip?: string
+          user_proxy_config?: {
+            proxy_type?: string
+            proxy_host?: string
+            proxy_port?: string | number
+            proxy_user?: string
+            proxy_password?: string
+          }
+        }>
+      }>('POST', '/api/v2/browser-profile/list', undefined, {
+        profile_id: [profileId],
+        page: 1,
+        limit: 1
+      })
+      const row = v2.data?.list?.find((item) => item.profile_id === profileId)
+      if (v2.code === 0 && row) {
+        found = true
+        name = row.name?.trim() || null
+        ip = row.ip?.trim() || null
+        const proxy = row.user_proxy_config
+        if (proxy?.proxy_host) {
+          proxyHost = proxy.proxy_host
+          proxyPort = proxy.proxy_port ? Number(proxy.proxy_port) : null
+          proxyType = normalizeProxyType(proxy.proxy_type)
+          proxyUser = proxy.proxy_user ?? null
+          proxyPass = proxy.proxy_password ?? null
+        }
+      }
+    } catch {
+      found = false
+    }
+
+    if (!found) {
+      const v1 = await this.request<{
+        list?: Array<{ user_id?: string; name?: string; ip?: string }>
+      }>('GET', '/api/v1/user/list', { user_id: profileId, page: '1', page_size: '1' })
+      const row = v1.data?.list?.find((item) => item.user_id === profileId)
+      if (v1.code !== 0 || !row) {
+        throw new Error(v1.msg || `Профиль ${profileId} не найден в Local API`)
+      }
+      name = row.name?.trim() || null
+      ip = row.ip?.trim() || null
+    }
+
+    const active = await this.isProfileActive(profileId)
+    return {
+      profileId,
+      name,
+      status: active ? 'Active' : 'Inactive',
+      ip,
+      proxyHost,
+      proxyPort,
+      proxyType,
+      proxyUser,
+      proxyPass
+    }
+  }
+
   async waitUntilClosed(
     profileId: string,
     batchId?: string | null,
@@ -91,7 +182,8 @@ export class BrowserClient implements BrowserApi {
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
-    query?: Record<string, string>
+    query?: Record<string, string>,
+    body?: Record<string, unknown>
   ): Promise<AdsPowerResponse<T>> {
     const settings = this.getSettings()
     const url = new URL(path, settings.apiBaseUrl.endsWith('/') ? settings.apiBaseUrl : `${settings.apiBaseUrl}/`)
@@ -107,10 +199,18 @@ export class BrowserClient implements BrowserApi {
       const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS)
       try {
         const headers: Record<string, string> = { Accept: 'application/json' }
+        if (body) {
+          headers['Content-Type'] = 'application/json'
+        }
         if (settings.apiKey.trim()) {
           headers.Authorization = `Bearer ${settings.apiKey.trim()}`
         }
-        const response = await fetch(url, { method, headers, signal: controller.signal })
+        const response = await fetch(url, {
+          method,
+          headers,
+          body: body ? JSON.stringify(body) : undefined,
+          signal: controller.signal
+        })
         if (!response.ok) {
           throw new Error(`HTTP ${response.status} от Local API`)
         }
@@ -127,6 +227,13 @@ export class BrowserClient implements BrowserApi {
 
     throw lastError instanceof Error ? lastError : new Error('Запрос к Local API не удался')
   }
+}
+
+function normalizeProxyType(value: string | undefined): ProxyType | null {
+  if (value === 'http' || value === 'https' || value === 'socks5') {
+    return value
+  }
+  return null
 }
 
 export class DryRunBrowserClient implements BrowserApi {

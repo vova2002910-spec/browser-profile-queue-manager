@@ -109,6 +109,17 @@ export function SettingsPage(): JSX.Element {
         </div>
       </div>
 
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+        <label className="text-sm text-slate-400">
+          Regex для импорта profile_id со скриншота
+          <input
+            value={draft.screenshotIdRegex}
+            onChange={(event) => setDraft({ ...draft, screenshotIdRegex: event.target.value })}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100"
+          />
+        </label>
+      </div>
+
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
         <label className="flex items-center gap-3 text-sm text-slate-200">
           <input

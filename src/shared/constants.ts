@@ -12,6 +12,7 @@ export const DEFAULT_TIMINGS = {
 
 export const DEFAULT_VERIFY_PROXY_BEFORE_START = true
 export const DEFAULT_DRY_RUN_MODE = true
+export const DEFAULT_SCREENSHOT_ID_REGEX = String.raw`\b(?:(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,12}|\d{1,12})\b`
 
 export const HTTP_TIMEOUT_MS = 15_000
 export const HTTP_RETRY_COUNT = 3
@@ -27,6 +28,8 @@ export const IPC_CHANNELS = {
   profilesUpdate: 'profiles:update',
   profilesRemove: 'profiles:remove',
   profilesImport: 'profiles:import',
+  profilesConfirmScreenshot: 'profiles:confirm-screenshot',
+  profilesSyncMetadata: 'profiles:sync-metadata',
   profilesCheckProxy: 'profiles:check-proxy',
   batchesList: 'batches:list',
   batchesCreate: 'batches:create',
@@ -41,6 +44,7 @@ export const IPC_CHANNELS = {
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   apiPing: 'api:ping',
+  apiAvailability: 'api:availability',
   eventQueue: 'event:queue',
   eventLog: 'event:log',
   eventSnapshot: 'event:snapshot'

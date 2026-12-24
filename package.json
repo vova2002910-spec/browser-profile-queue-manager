@@ -7,16 +7,17 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "dev": "electron-builder install-app-deps && electron-vite dev",
-    "build": "electron-vite build",
+    "copy:tesseract": "node scripts/copy-tesseract-assets.mjs",
+    "dev": "npm run copy:tesseract && electron-builder install-app-deps && electron-vite dev",
+    "build": "npm run copy:tesseract && electron-vite build",
     "build:win": "npm run build && electron-builder --win --x64",
     "build:mac": "npm run build && electron-builder --mac",
-    "preview": "electron-builder install-app-deps && electron-vite preview",
+    "preview": "npm run copy:tesseract && electron-builder install-app-deps && electron-vite preview",
     "pretest": "npm rebuild better-sqlite3",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.node.json --composite false && tsc --noEmit -p tsconfig.web.json --composite false",
-    "postinstall": "electron-builder install-app-deps"
+    "postinstall": "node scripts/copy-tesseract-assets.mjs && electron-builder install-app-deps"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",
@@ -24,6 +25,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "socks": "^2.8.7",
+    "tesseract.js": "^7.0.0",
     "zod": "^3.25.76",
     "zustand": "^5.0.8"
   },

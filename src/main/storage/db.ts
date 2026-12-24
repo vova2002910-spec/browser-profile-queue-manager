@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import {
   DEFAULT_API_BASE_URL,
   DEFAULT_DRY_RUN_MODE,
+  DEFAULT_SCREENSHOT_ID_REGEX,
   DEFAULT_TIMINGS,
   DEFAULT_VERIFY_PROXY_BEFORE_START
 } from '../../shared/constants'
@@ -85,7 +86,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     cooldownBetweenPairsSec: { ...DEFAULT_TIMINGS.cooldownBetweenPairsSec }
   },
   verifyProxyBeforeStart: DEFAULT_VERIFY_PROXY_BEFORE_START,
-  dryRunMode: DEFAULT_DRY_RUN_MODE
+  dryRunMode: DEFAULT_DRY_RUN_MODE,
+  screenshotIdRegex: DEFAULT_SCREENSHOT_ID_REGEX
 }
 
 export function openDatabase(filePath: string): SqliteDatabase {

@@ -8,14 +8,23 @@ import {
   logFilterSchema,
   profileCheckProxySchema,
   profileImportSchema,
+  profileMetadataSyncSchema,
   profileRemoveSchema,
   profileUpsertSchema,
+  screenshotImportConfirmSchema,
   settingsPatchSchema
 } from '../../shared/schemas'
-import type { AppSettings, LogEntry, LogFilter, QueueSnapshot } from '../../shared/types'
+import type {
+  AppSettings,
+  LogEntry,
+  LogFilter,
+  ProfileMetadataSyncResult,
+  QueueSnapshot
+} from '../../shared/types'
 import { AllowlistGuard } from '../api/allowlistGuard'
 import { BrowserClient } from '../api/browserClient'
 import { parseProfileImport } from '../importProfiles'
+import { confirmScreenshotImport } from '../screenshotImport'
 import { ProxyChecker } from '../proxy/checker'
 import { createLiveBrowserClient, QueueScheduler } from '../queue/scheduler'
 import { TaskRunner } from '../runner/taskRunner'
@@ -173,6 +182,71 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
     })
   )
 
+  ipcMain.handle(IPC_CHANNELS.profilesConfirmScreenshot, (_event, payload: unknown) =>
+    wrap(() => {
+      const { items } = screenshotImportConfirmSchema.parse(payload)
+      return confirmScreenshotImport(runtime.allowlist, runtime.logs, items)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.profilesSyncMetadata, (_event, payload: unknown) =>
+    wrap(async () => {
+      const { ids } = profileMetadataSyncSchema.parse(payload)
+      const client = new BrowserClient(runtime.guard, () => runtime.settings.get())
+      const results: ProfileMetadataSyncResult[] = []
+      for (const id of ids) {
+        runtime.guard.assertProfileAllowed(id)
+        try {
+          const meta = await client.queryProfileMetadata(id)
+          const current = runtime.allowlist.get(id)
+          if (!current) {
+            throw new Error(`Профиль ${id} отсутствует в белом списке`)
+          }
+          runtime.allowlist.upsert({
+            id,
+            label: meta.name || current.label,
+            proxyHost: meta.proxyHost ?? current.proxyHost,
+            proxyPort: meta.proxyPort ?? current.proxyPort,
+            proxyType: meta.proxyType ?? current.proxyType,
+            proxyUser: meta.proxyUser ?? current.proxyUser,
+            proxyPass: meta.proxyPass ?? current.proxyPass,
+            enabledForQueue: current.enabledForQueue
+          })
+          if (meta.status) {
+            runtime.allowlist.updateRunStatus(id, meta.status)
+          }
+          if (meta.ip) {
+            runtime.allowlist.updateProxyResult(id, current.proxyStatus, meta.ip)
+          }
+          results.push({
+            profileId: id,
+            ok: true,
+            name: meta.name,
+            status: meta.status,
+            proxyHost: meta.proxyHost,
+            error: null
+          })
+        } catch (error) {
+          results.push({
+            profileId: id,
+            ok: false,
+            name: null,
+            status: null,
+            proxyHost: null,
+            error: error instanceof Error ? error.message : 'Синхронизация не удалась'
+          })
+        }
+      }
+      runtime.logs.insert({
+        level: 'INFO',
+        category: 'allowlist',
+        message: `Синхронизированы метаданные для ${results.filter((item) => item.ok).length} подтверждённых профилей`,
+        meta: { ids }
+      })
+      return results
+    })
+  )
+
   ipcMain.handle(IPC_CHANNELS.profilesCheckProxy, (_event, payload: unknown) =>
     wrap(async () => {
       const { id } = profileCheckProxySchema.parse(payload)
@@ -327,6 +401,13 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
       }
       const client = new BrowserClient(runtime.guard, () => runtime.settings.get())
       return client.ping()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.apiAvailability, () =>
+    wrap(async () => {
+      const client = new BrowserClient(runtime.guard, () => runtime.settings.get())
+      return client.probe()
     })
   )
 }

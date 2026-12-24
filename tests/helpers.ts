@@ -33,7 +33,8 @@ export const FAST_SETTINGS: AppSettings = {
     cooldownBetweenPairsSec: { min: 0, max: 0 }
   },
   verifyProxyBeforeStart: false,
-  dryRunMode: true
+  dryRunMode: true,
+  screenshotIdRegex: String.raw`\b(?:(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,12}|\d{1,12})\b`
 }
 
 export function createTestContext(options?: {

@@ -36,6 +36,7 @@ export interface AppSettings {
   timings: TimingConfig
   verifyProxyBeforeStart: boolean
   dryRunMode: boolean
+  screenshotIdRegex: string
 }
 
 export interface AllowedProfile {
@@ -154,6 +155,20 @@ export interface ProfileUpsertInput {
   proxyUser?: string | null
   proxyPass?: string | null
   enabledForQueue?: boolean
+}
+
+export interface ScreenshotImportItem {
+  id: string
+  label?: string
+}
+
+export interface ProfileMetadataSyncResult {
+  profileId: string
+  ok: boolean
+  name: string | null
+  status: string | null
+  proxyHost: string | null
+  error: string | null
 }
 
 export const ACTIVE_TASK_STATUSES: TaskStatus[] = [

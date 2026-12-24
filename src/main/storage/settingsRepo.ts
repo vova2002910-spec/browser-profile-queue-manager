@@ -13,13 +13,15 @@ export class SettingsRepo {
       return structuredClone(DEFAULT_SETTINGS)
     }
     try {
+      const raw = JSON.parse(row.value) as Partial<AppSettings>
       const parsed = appSettingsSchema.parse({
         ...DEFAULT_SETTINGS,
-        ...JSON.parse(row.value),
+        ...raw,
         timings: {
           ...DEFAULT_SETTINGS.timings,
-          ...(JSON.parse(row.value).timings ?? {})
-        }
+          ...(raw.timings ?? {})
+        },
+        screenshotIdRegex: raw.screenshotIdRegex || DEFAULT_SETTINGS.screenshotIdRegex
       })
       return {
         ...parsed,

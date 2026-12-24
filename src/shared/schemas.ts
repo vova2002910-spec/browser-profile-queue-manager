@@ -23,7 +23,20 @@ export const appSettingsSchema = z.object({
   apiKey: z.string(),
   timings: timingConfigSchema,
   verifyProxyBeforeStart: z.boolean(),
-  dryRunMode: z.boolean()
+  dryRunMode: z.boolean(),
+  screenshotIdRegex: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .refine((value) => {
+      try {
+        void new RegExp(value)
+        return true
+      } catch {
+        return false
+      }
+    }, 'screenshotIdRegex должен быть корректным регулярным выражением')
 })
 
 export const profileIdSchema = z
@@ -48,6 +61,22 @@ export const profileUpsertSchema = z.object({
 
 export const profileImportSchema = z.object({
   text: z.string().min(1)
+})
+
+export const screenshotImportConfirmSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: profileIdSchema,
+        label: z.string().trim().max(128).optional()
+      })
+    )
+    .min(1)
+    .max(200)
+})
+
+export const profileMetadataSyncSchema = z.object({
+  ids: z.array(profileIdSchema).min(1).max(200)
 })
 
 export const profileRemoveSchema = z.object({
