@@ -2,6 +2,7 @@ import { MAX_CONCURRENCY } from '../../shared/constants'
 import type {
   AppSettings,
   BarrierState,
+  ManualAction,
   QueueSnapshot,
   SlotState,
   Task,
@@ -54,6 +55,7 @@ export class QueueScheduler {
   private readonly activeProfiles = new Set<string>()
   private loopPromise: Promise<void> | null = null
   private pauseWaiters: Array<() => void> = []
+  private readonly manualWaiters = new Map<string, (action: ManualAction) => void>()
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -183,6 +185,15 @@ export class QueueScheduler {
     this.emit()
   }
 
+  resolveManual(taskId: string, action: ManualAction): void {
+    const waiter = this.manualWaiters.get(taskId)
+    if (!waiter) {
+      throw new Error('Этот слот сейчас не ждёт ручного подтверждения')
+    }
+    this.manualWaiters.delete(taskId)
+    waiter(action)
+  }
+
   async emergencyStop(): Promise<void> {
     if (!this.running) {
       return
@@ -193,6 +204,11 @@ export class QueueScheduler {
     const waiters = this.pauseWaiters.splice(0)
     for (const waiter of waiters) {
       waiter()
+    }
+    const manuals = [...this.manualWaiters.entries()]
+    this.manualWaiters.clear()
+    for (const [, resolve] of manuals) {
+      resolve('close')
     }
 
     const batchId = this.batchId
@@ -365,7 +381,8 @@ export class QueueScheduler {
           this.deps.queue.recountBatch(updated.batchId)
           this.emit()
         },
-        waitWhilePaused: () => this.waitIfPaused()
+        waitWhilePaused: () => this.waitIfPaused(),
+        waitForManual: (current) => this.waitForManual(current)
       })
       return result
     } finally {
@@ -424,6 +441,25 @@ export class QueueScheduler {
     }
     this.barrier = { active: false, pairIndex: null, remainingMs: 0, kind: null }
     this.emit()
+  }
+
+  private waitForManual(task: Task): Promise<ManualAction> {
+    return new Promise<ManualAction>((resolve, reject) => {
+      const signal = this.abort?.signal
+      const onAbort = (): void => {
+        this.manualWaiters.delete(task.id)
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+      }
+      if (signal?.aborted) {
+        onAbort()
+        return
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      this.manualWaiters.set(task.id, (action) => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve(action)
+      })
+    })
   }
 
   private async waitIfPaused(): Promise<void> {

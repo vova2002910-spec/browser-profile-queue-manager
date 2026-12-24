@@ -47,5 +47,6 @@ export const IPC_CHANNELS = {
   apiAvailability: 'api:availability',
   eventQueue: 'event:queue',
   eventLog: 'event:log',
-  eventSnapshot: 'event:snapshot'
+  eventSnapshot: 'event:snapshot',
+  queueManualAction: 'queue:manual-action'
 } as const

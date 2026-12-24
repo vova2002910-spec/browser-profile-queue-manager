@@ -8,6 +8,7 @@ import { closeDatabase, openDatabase, type SqliteDatabase } from '../src/main/st
 import { LogsRepo } from '../src/main/storage/logsRepo'
 import { QueueRepo } from '../src/main/storage/queueRepo'
 import { SettingsRepo } from '../src/main/storage/settingsRepo'
+import { DEFAULT_SCENARIO } from '../src/shared/scenario'
 import type { AppSettings } from '../src/shared/types'
 
 export interface TestContext {
@@ -34,7 +35,8 @@ export const FAST_SETTINGS: AppSettings = {
   },
   verifyProxyBeforeStart: false,
   dryRunMode: true,
-  screenshotIdRegex: String.raw`\b(?:(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,12}|\d{1,12})\b`
+  screenshotIdRegex: String.raw`\b(?:(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,12}|\d{1,12})\b`,
+  scenario: { ...DEFAULT_SCENARIO, enabled: false }
 }
 
 export function createTestContext(options?: {

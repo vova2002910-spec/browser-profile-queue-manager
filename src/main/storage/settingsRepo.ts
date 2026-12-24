@@ -1,4 +1,5 @@
 import { appSettingsSchema } from '../../shared/schemas'
+import { mergeScenarioConfig } from '../../shared/scenario'
 import type { AppSettings } from '../../shared/types'
 import { DEFAULT_SETTINGS, type SqliteDatabase } from './db'
 
@@ -21,7 +22,8 @@ export class SettingsRepo {
           ...DEFAULT_SETTINGS.timings,
           ...(raw.timings ?? {})
         },
-        screenshotIdRegex: raw.screenshotIdRegex || DEFAULT_SETTINGS.screenshotIdRegex
+        screenshotIdRegex: raw.screenshotIdRegex || DEFAULT_SETTINGS.screenshotIdRegex,
+        scenario: mergeScenarioConfig(raw.scenario)
       })
       return {
         ...parsed,

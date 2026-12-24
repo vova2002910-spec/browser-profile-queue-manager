@@ -31,7 +31,7 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   const db = openDatabase(join(app.getPath('userData'), 'queue-manager.sqlite'))
-  runtime = createRuntime(db)
+  runtime = createRuntime(db, join(app.getPath('userData'), 'screenshots'))
   registerIpcHandlers(runtime)
   runtime.logs.insert({
     level: 'INFO',

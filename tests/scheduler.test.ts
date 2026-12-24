@@ -44,6 +44,41 @@ class TrackingBrowserClient implements BrowserApi {
     return this.inner.connectPuppeteer(profileId, batchId, wsUrl)
   }
 
+  disconnectPuppeteer(profileId: string, batchId?: string | null): Promise<void> {
+    return this.inner.disconnectPuppeteer(profileId, batchId)
+  }
+
+  gotoUrl(profileId: string, url: string, batchId?: string | null): Promise<void> {
+    return this.inner.gotoUrl(profileId, url, batchId)
+  }
+
+  waitForSelector(
+    profileId: string,
+    selector: string,
+    timeoutMs: number,
+    batchId?: string | null,
+    scrollIntoView?: boolean
+  ): Promise<void> {
+    return this.inner.waitForSelector(profileId, selector, timeoutMs, batchId, scrollIntoView)
+  }
+
+  clickSelector(
+    profileId: string,
+    selector: string,
+    options: { timeoutMs: number; force?: boolean; scrollIntoView?: boolean },
+    batchId?: string | null
+  ): Promise<void> {
+    return this.inner.clickSelector(profileId, selector, options, batchId)
+  }
+
+  inspectPage(profileId: string, selectors: string[], batchId?: string | null) {
+    return this.inner.inspectPage(profileId, selectors, batchId)
+  }
+
+  captureScreenshot(profileId: string, filePath: string, batchId?: string | null): Promise<void> {
+    return this.inner.captureScreenshot(profileId, filePath, batchId)
+  }
+
   async waitUntilClosed(profileId: string, batchId?: string | null, timeoutMs?: number): Promise<void> {
     await this.inner.waitUntilClosed(profileId, batchId, timeoutMs)
     this.active.delete(profileId)

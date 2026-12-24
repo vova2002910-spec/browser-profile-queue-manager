@@ -1,4 +1,6 @@
-import type { AllowedProfile, AppSettings, Task } from '../../shared/types'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AllowedProfile, AppSettings, ManualAction, Task } from '../../shared/types'
 import type { AllowlistGuard } from '../api/allowlistGuard'
 import type { BrowserApi } from '../api/browserClient'
 import { ProxyChecker } from '../proxy/checker'
@@ -8,6 +10,7 @@ import type { LogsRepo } from '../storage/logsRepo'
 import type { QueueRepo } from '../storage/queueRepo'
 import type { TaskPlugin } from './plugins/base'
 import { SessionCheckPlugin } from './plugins/sessionCheck'
+import { isScenarioHaltError, ScenarioRunner } from './scenarioRunner'
 
 export interface TaskRunnerDeps {
   guard: AllowlistGuard
@@ -16,6 +19,7 @@ export interface TaskRunnerDeps {
   logs: LogsRepo
   checker: ProxyChecker
   plugins?: TaskPlugin[]
+  screenshotsDir?: string
 }
 
 export interface RunTaskOptions {
@@ -27,10 +31,12 @@ export interface RunTaskOptions {
   slot: 0 | 1
   onStatus?: (task: Task) => void
   waitWhilePaused?: () => Promise<void>
+  waitForManual?: (task: Task, slot: 0 | 1) => Promise<ManualAction>
 }
 
 export class TaskRunner {
   private readonly plugins: TaskPlugin[]
+  private readonly scenarioRunner = new ScenarioRunner()
 
   constructor(private readonly deps: TaskRunnerDeps) {
     this.plugins = deps.plugins ?? [new SessionCheckPlugin()]
@@ -121,37 +127,60 @@ export class TaskRunner {
       task = this.deps.queue.updateTask(task.id, { status: 'RUNNING', plannedDurationSec })
       emit(task)
 
-      const pluginCtx = {
-        task,
-        profile,
-        settings,
-        browser,
-        logs: this.deps.logs,
-        dryRun,
-        signal,
-        wait
-      }
-      for (const plugin of this.plugins) {
-        await plugin.run({ ...pluginCtx, task })
+      if (settings.scenario.enabled) {
+        await this.scenarioRunner.run({
+          task,
+          profile,
+          settings,
+          browser,
+          logs: this.deps.logs,
+          guard: this.deps.guard,
+          allowlist: this.deps.allowlist,
+          dryRun,
+          signal,
+          slot: options.slot,
+          screenshotsDir: this.deps.screenshotsDir ?? join(tmpdir(), 'queue-manager-screenshots'),
+          wait,
+          setStatus: (status) => setStatus(status),
+          waitForManual: options.waitForManual
+        })
+      } else {
+        const pluginCtx = {
+          task,
+          profile,
+          settings,
+          browser,
+          logs: this.deps.logs,
+          dryRun,
+          signal,
+          wait
+        }
+        for (const plugin of this.plugins) {
+          await plugin.run({ ...pluginCtx, task })
+        }
       }
 
-      const postWaitSec = randomInt(settings.timings.postTaskWaitSec.min, settings.timings.postTaskWaitSec.max)
-      setStatus('WAITING_COOLDOWN')
-      this.deps.logs.insert({
-        level: 'INFO',
-        profileId: task.profileId,
-        batchId: task.batchId,
-        category: 'runner',
-        message: `Пауза после задачи ${postWaitSec} с`
-      })
-      await wait(postWaitSec * 1000)
+      if (!settings.scenario.enabled) {
+        const postWaitSec = randomInt(settings.timings.postTaskWaitSec.min, settings.timings.postTaskWaitSec.max)
+        setStatus('WAITING_COOLDOWN')
+        this.deps.logs.insert({
+          level: 'INFO',
+          profileId: task.profileId,
+          batchId: task.batchId,
+          category: 'runner',
+          message: `Пауза после задачи ${postWaitSec} с`
+        })
+        await wait(postWaitSec * 1000)
+      }
 
       await this.closeProfile(task, browser, dryRun, setStatus)
       this.deps.allowlist.updateRunStatus(task.profileId, 'CLOSED')
       return task
     } catch (error) {
       const aborted = isAbortError(error) || signal.aborted
+      const halted = isScenarioHaltError(error)
       try {
+        await browser.disconnectPuppeteer(task.profileId, task.batchId).catch(() => undefined)
         await this.closeProfile(task, browser, dryRun, setStatus)
       } catch (closeError) {
         this.deps.logs.insert({
@@ -161,6 +190,30 @@ export class TaskRunner {
           category: 'runner',
           message: closeError instanceof Error ? closeError.message : 'Не удалось закрыть профиль'
         })
+      }
+
+      if (halted) {
+        const status = error.kind === 'CLOSED' ? 'CLOSED' : 'SKIPPED'
+        task = this.deps.queue.updateTask(task.id, {
+          status,
+          closedAt: new Date().toISOString(),
+          errorMessage: error.message
+        })
+        if (error.kind === 'CHECKPOINT' || error.kind === 'AUTH_REQUIRED') {
+          this.deps.allowlist.updateRunStatus(task.profileId, error.kind)
+        } else {
+          this.deps.allowlist.updateRunStatus(task.profileId, status)
+        }
+        this.deps.logs.insert({
+          level: 'WARN',
+          profileId: task.profileId,
+          batchId: task.batchId,
+          category: 'scenario',
+          message: `${error.message}. Очередь продолжает работу.`,
+          meta: { kind: error.kind, screenshotPath: error.screenshotPath }
+        })
+        emit(task)
+        return task
       }
 
       if (aborted) {
@@ -251,6 +304,7 @@ export class TaskRunner {
       message: dryRun ? 'Dry-Run: закрытие профиля' : 'Закрытие профиля'
     })
 
+    await browser.disconnectPuppeteer(task.profileId, task.batchId).catch(() => undefined)
     const active = await browser.isProfileActive(task.profileId, task.batchId)
     if (active) {
       await browser.stopProfile(task.profileId, task.batchId)

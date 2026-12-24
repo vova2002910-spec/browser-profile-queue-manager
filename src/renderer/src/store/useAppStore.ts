@@ -8,7 +8,7 @@ import type {
   QueueSnapshot
 } from '../../../shared/types'
 
-export type PageId = 'dashboard' | 'profiles' | 'converter' | 'queue' | 'logs' | 'settings'
+export type PageId = 'dashboard' | 'profiles' | 'converter' | 'scenario' | 'queue' | 'logs' | 'settings'
 
 interface AppState {
   page: PageId

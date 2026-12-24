@@ -8,6 +8,7 @@ import {
   DEFAULT_TIMINGS,
   DEFAULT_VERIFY_PROXY_BEFORE_START
 } from '../../shared/constants'
+import { DEFAULT_SCENARIO } from '../../shared/scenario'
 import type { AppSettings } from '../../shared/types'
 
 export type SqliteDatabase = Database.Database
@@ -16,6 +17,7 @@ const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS allowed_profiles (
   id TEXT PRIMARY KEY,
   label TEXT NOT NULL DEFAULT '',
+  uid TEXT,
   proxy_host TEXT,
   proxy_port INTEGER,
   proxy_type TEXT,
@@ -87,7 +89,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   verifyProxyBeforeStart: DEFAULT_VERIFY_PROXY_BEFORE_START,
   dryRunMode: DEFAULT_DRY_RUN_MODE,
-  screenshotIdRegex: DEFAULT_SCREENSHOT_ID_REGEX
+  screenshotIdRegex: DEFAULT_SCREENSHOT_ID_REGEX,
+  scenario: structuredClone(DEFAULT_SCENARIO)
 }
 
 export function openDatabase(filePath: string): SqliteDatabase {
@@ -106,6 +109,10 @@ export function openDatabase(filePath: string): SqliteDatabase {
 
 export function migrate(db: SqliteDatabase): void {
   db.exec(SCHEMA_SQL)
+  const columns = db.prepare('PRAGMA table_info(allowed_profiles)').all() as Array<{ name: string }>
+  if (!columns.some((column) => column.name === 'uid')) {
+    db.exec('ALTER TABLE allowed_profiles ADD COLUMN uid TEXT')
+  }
 }
 
 function seedSettings(db: SqliteDatabase): void {

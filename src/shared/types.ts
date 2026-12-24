@@ -5,6 +5,7 @@ export type TaskStatus =
   | 'CHECKING_PROXY'
   | 'STARTING'
   | 'RUNNING'
+  | 'WAITING_MANUAL'
   | 'WAITING_COOLDOWN'
   | 'STOPPING'
   | 'CLOSED'
@@ -30,6 +31,68 @@ export interface TimingConfig {
   cooldownBetweenPairsSec: RangeSec
 }
 
+export type TaskStepType =
+  | 'goto'
+  | 'checkSession'
+  | 'waitForSelector'
+  | 'click'
+  | 'wait'
+  | 'pauseForManual'
+
+export type ScenarioPresetId = 'session-warmup' | 'manual-confirm' | 'custom'
+
+export type ManualAction = 'continue' | 'skip' | 'close'
+
+export type SessionIssueKind = 'CHECKPOINT' | 'AUTH_REQUIRED'
+
+export interface TaskStep {
+  id: string
+  type: TaskStepType
+  url?: string
+  selector?: string
+  timeoutMs?: number
+  force?: boolean
+  scrollIntoView?: boolean
+  minMs?: number
+  maxMs?: number
+  message?: string
+}
+
+export interface CheckSessionConfig {
+  loginSelectors: string[]
+  loginPhrases: string[]
+  loginUrlIncludes: string[]
+  checkpointSelectors: string[]
+  checkpointPhrases: string[]
+  checkpointUrlIncludes: string[]
+}
+
+export interface ScenarioConfig {
+  enabled: boolean
+  presetId: ScenarioPresetId
+  name: string
+  steps: TaskStep[]
+  targetUrl: string
+  targetSelector: string
+  pauseMinMs: number
+  pauseMaxMs: number
+  defaultTimeoutMs: number
+  checkSession: CheckSessionConfig
+}
+
+export interface PageInspectResult {
+  url: string
+  title: string
+  text: string
+  matchedSelectors: string[]
+}
+
+export interface ClickStepOptions {
+  timeoutMs: number
+  force?: boolean
+  scrollIntoView?: boolean
+}
+
 export interface AppSettings {
   apiBaseUrl: string
   apiKey: string
@@ -37,11 +100,13 @@ export interface AppSettings {
   verifyProxyBeforeStart: boolean
   dryRunMode: boolean
   screenshotIdRegex: string
+  scenario: ScenarioConfig
 }
 
 export interface AllowedProfile {
   id: string
   label: string
+  uid: string | null
   proxyHost: string | null
   proxyPort: number | null
   proxyType: ProxyType | null
@@ -149,6 +214,7 @@ export interface CreateBatchInput {
 export interface ProfileUpsertInput {
   id: string
   label?: string
+  uid?: string | null
   proxyHost?: string | null
   proxyPort?: number | null
   proxyType?: ProxyType | null
@@ -175,6 +241,7 @@ export const ACTIVE_TASK_STATUSES: TaskStatus[] = [
   'CHECKING_PROXY',
   'STARTING',
   'RUNNING',
+  'WAITING_MANUAL',
   'WAITING_COOLDOWN',
   'STOPPING'
 ]

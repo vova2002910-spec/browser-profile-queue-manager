@@ -26,6 +26,15 @@ export function DashboardPage(): JSX.Element {
   )
   const running = snapshot?.batch && (snapshot.batch.status === 'RUNNING' || snapshot.batch.status === 'PAUSED')
 
+  const runManual = (taskId: string, action: 'continue' | 'skip' | 'close'): void => {
+    void window.api.queue
+      .manualAction(taskId, action)
+      .then((next) => useAppStore.getState().applySnapshot(next))
+      .catch((error: unknown) =>
+        setError(error instanceof Error ? error.message : 'Не удалось отправить ручное действие')
+      )
+  }
+
   const startDraft = async (): Promise<void> => {
     const draft = draftBatches[0]
     if (!draft) {
@@ -93,8 +102,8 @@ export function DashboardPage(): JSX.Element {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <SlotCard slot={snapshot?.slots[0] ?? emptySlot(0)} />
-        <SlotCard slot={snapshot?.slots[1] ?? emptySlot(1)} />
+        <SlotCard slot={snapshot?.slots[0] ?? emptySlot(0)} onManualAction={runManual} />
+        <SlotCard slot={snapshot?.slots[1] ?? emptySlot(1)} onManualAction={runManual} />
       </div>
 
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">

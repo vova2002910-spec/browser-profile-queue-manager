@@ -18,6 +18,47 @@ export const timingConfigSchema = z.object({
   cooldownBetweenPairsSec: rangeSecSchema
 })
 
+const stringListSchema = z.array(z.string().trim().min(1).max(256)).max(40)
+
+export const checkSessionConfigSchema = z.object({
+  loginSelectors: stringListSchema,
+  loginPhrases: stringListSchema,
+  loginUrlIncludes: stringListSchema,
+  checkpointSelectors: stringListSchema,
+  checkpointPhrases: stringListSchema,
+  checkpointUrlIncludes: stringListSchema
+})
+
+export const taskStepSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  type: z.enum(['goto', 'checkSession', 'waitForSelector', 'click', 'wait', 'pauseForManual']),
+  url: z.string().trim().max(2048).optional(),
+  selector: z.string().trim().max(512).optional(),
+  timeoutMs: z.number().int().min(0).max(120_000).optional(),
+  force: z.boolean().optional(),
+  scrollIntoView: z.boolean().optional(),
+  minMs: z.number().int().min(0).max(120_000).optional(),
+  maxMs: z.number().int().min(0).max(120_000).optional(),
+  message: z.string().trim().max(256).optional()
+})
+
+export const scenarioConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    presetId: z.enum(['session-warmup', 'manual-confirm', 'custom']),
+    name: z.string().trim().min(1).max(128),
+    steps: z.array(taskStepSchema).max(40),
+    targetUrl: z.string().trim().min(1).max(2048),
+    targetSelector: z.string().trim().min(1).max(512),
+    pauseMinMs: z.number().int().min(0).max(120_000),
+    pauseMaxMs: z.number().int().min(0).max(120_000),
+    defaultTimeoutMs: z.number().int().min(100).max(120_000),
+    checkSession: checkSessionConfigSchema
+  })
+  .refine((value) => value.pauseMaxMs >= value.pauseMinMs, {
+    message: 'pauseMaxMs должен быть >= pauseMinMs'
+  })
+
 export const appSettingsSchema = z.object({
   apiBaseUrl: z.string().url(),
   apiKey: z.string(),
@@ -36,7 +77,8 @@ export const appSettingsSchema = z.object({
       } catch {
         return false
       }
-    }, 'screenshotIdRegex должен быть корректным регулярным выражением')
+    }, 'screenshotIdRegex должен быть корректным регулярным выражением'),
+  scenario: scenarioConfigSchema
 })
 
 export const profileIdSchema = z
@@ -46,11 +88,18 @@ export const profileIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9._:-]+$/, 'profile_id содержит недопустимые символы')
 
+export const profileUidSchema = z
+  .string()
+  .trim()
+  .max(64)
+  .regex(/^[A-Za-z0-9._:-]*$/, 'uid содержит недопустимые символы')
+
 export const proxyTypeSchema = z.enum(['http', 'https', 'socks5'])
 
 export const profileUpsertSchema = z.object({
   id: profileIdSchema,
   label: z.string().trim().max(128).optional(),
+  uid: profileUidSchema.nullable().optional(),
   proxyHost: z.string().trim().max(255).nullable().optional(),
   proxyPort: z.number().int().min(1).max(65535).nullable().optional(),
   proxyType: proxyTypeSchema.nullable().optional(),
@@ -111,7 +160,13 @@ export const logExportSchema = z.object({
 })
 
 export const settingsPatchSchema = appSettingsSchema.partial().extend({
-  timings: timingConfigSchema.optional()
+  timings: timingConfigSchema.optional(),
+  scenario: scenarioConfigSchema.optional()
+})
+
+export const manualActionSchema = z.object({
+  taskId: z.string().min(1).max(128),
+  action: z.enum(['continue', 'skip', 'close'])
 })
 
 export type AppSettingsInput = z.infer<typeof appSettingsSchema>

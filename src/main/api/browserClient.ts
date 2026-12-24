@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import puppeteer, { type Browser, type Page } from 'puppeteer-core'
 import {
   CLOSE_POLL_INTERVAL_MS,
   CLOSE_WAIT_TIMEOUT_MS,
@@ -5,7 +8,14 @@ import {
   HTTP_RETRY_DELAY_MS,
   HTTP_TIMEOUT_MS
 } from '../../shared/constants'
-import type { ApiPingResult, AppSettings, ProxyType } from '../../shared/types'
+import { assertHttpUrl } from '../../shared/scenario'
+import type {
+  ApiPingResult,
+  AppSettings,
+  ClickStepOptions,
+  PageInspectResult,
+  ProxyType
+} from '../../shared/types'
 import type { AllowlistGuard } from './allowlistGuard'
 import {
   connectGuardedPuppeteerSocket,
@@ -33,6 +43,23 @@ export interface BrowserApi {
   isProfileActive(profileId: string, batchId?: string | null): Promise<boolean>
   waitUntilClosed(profileId: string, batchId?: string | null, timeoutMs?: number): Promise<void>
   connectPuppeteer(profileId: string, batchId?: string | null, wsUrl?: string): Promise<void>
+  disconnectPuppeteer(profileId: string, batchId?: string | null): Promise<void>
+  gotoUrl(profileId: string, url: string, batchId?: string | null): Promise<void>
+  waitForSelector(
+    profileId: string,
+    selector: string,
+    timeoutMs: number,
+    batchId?: string | null,
+    scrollIntoView?: boolean
+  ): Promise<void>
+  clickSelector(
+    profileId: string,
+    selector: string,
+    options: ClickStepOptions,
+    batchId?: string | null
+  ): Promise<void>
+  inspectPage(profileId: string, selectors: string[], batchId?: string | null): Promise<PageInspectResult>
+  captureScreenshot(profileId: string, filePath: string, batchId?: string | null): Promise<void>
 }
 
 interface AdsPowerResponse<T> {
@@ -48,6 +75,23 @@ interface StartBrowserData {
   }
 }
 
+interface LiveSession {
+  browser: Browser
+  page: Page
+}
+
+interface DryPageState {
+  url: string
+  title: string
+  text: string
+  selectors: Set<string>
+}
+
+const DRY_RUN_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+)
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -57,15 +101,24 @@ function isListEndpoint(path: string): boolean {
   return normalized.endsWith('/list') || normalized.includes('/user/list') || normalized.includes('/browser-profile/list')
 }
 
+function writeScreenshotFile(filePath: string, data: Buffer): void {
+  mkdirSync(dirname(filePath), { recursive: true })
+  writeFileSync(filePath, data)
+}
+
 export class BrowserClient implements BrowserApi {
   private readonly puppeteerWs = new Map<string, string>()
   private readonly openSockets = new Map<string, PuppeteerSocket>()
+  private readonly sessions = new Map<string, LiveSession>()
+  private readonly socketFactoryProvided: boolean
 
   constructor(
     private readonly guard: AllowlistGuard,
     private readonly getSettings: () => AppSettings,
     private readonly openSocket: PuppeteerSocketFactory = defaultOpenPuppeteerSocket
-  ) {}
+  ) {
+    this.socketFactoryProvided = openSocket !== defaultOpenPuppeteerSocket
+  }
 
   async ping(): Promise<ApiPingResult> {
     try {
@@ -97,7 +150,7 @@ export class BrowserClient implements BrowserApi {
 
   async stopProfile(profileId: string, batchId?: string | null): Promise<void> {
     this.guard.allowlistGuard(profileId, batchId)
-    this.closePuppeteerSocket(profileId)
+    await this.disconnectPuppeteer(profileId, batchId)
     const payload = await this.request('GET', '/api/v1/browser/stop', {
       userId: profileId,
       batchId,
@@ -147,17 +200,123 @@ export class BrowserClient implements BrowserApi {
     if (!resolved) {
       return
     }
-    this.closePuppeteerSocket(profileId)
-    const socket = await connectGuardedPuppeteerSocket(
-      this.guard,
-      profileId,
-      resolved,
-      batchId,
-      this.openSocket
-    )
-    this.openSockets.set(profileId, socket)
-    socket.close()
-    this.openSockets.delete(profileId)
+    await this.disconnectPuppeteer(profileId, batchId)
+    this.guard.allowlistGuard(profileId, batchId)
+    if (this.socketFactoryProvided) {
+      const socket = await connectGuardedPuppeteerSocket(
+        this.guard,
+        profileId,
+        resolved,
+        batchId,
+        this.openSocket
+      )
+      this.openSockets.set(profileId, socket)
+      return
+    }
+    if (!resolved.startsWith('ws://') && !resolved.startsWith('wss://')) {
+      throw new Error('Подключение разрешено только к ws.puppeteer')
+    }
+    const browser = await puppeteer.connect({
+      browserWSEndpoint: resolved,
+      defaultViewport: null
+    })
+    const pages = await browser.pages()
+    const page = pages[0] ?? (await browser.newPage())
+    this.sessions.set(profileId, { browser, page })
+  }
+
+  async disconnectPuppeteer(profileId: string, batchId?: string | null): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+    const socket = this.openSockets.get(profileId)
+    if (socket) {
+      socket.close()
+      this.openSockets.delete(profileId)
+    }
+    const session = this.sessions.get(profileId)
+    if (session) {
+      session.browser.disconnect()
+      this.sessions.delete(profileId)
+    }
+    this.puppeteerWs.delete(profileId)
+  }
+
+  async gotoUrl(profileId: string, url: string, batchId?: string | null): Promise<void> {
+    const page = this.requirePage(profileId, batchId)
+    assertHttpUrl(url)
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+  }
+
+  async waitForSelector(
+    profileId: string,
+    selector: string,
+    timeoutMs: number,
+    batchId?: string | null,
+    scrollIntoView = false
+  ): Promise<void> {
+    const page = this.requirePage(profileId, batchId)
+    const handle = await page.waitForSelector(selector, { timeout: timeoutMs })
+    if (scrollIntoView && handle) {
+      await handle.evaluate((element) => {
+        element.scrollIntoView({ block: 'center', inline: 'nearest' })
+      })
+    }
+  }
+
+  async clickSelector(
+    profileId: string,
+    selector: string,
+    options: ClickStepOptions,
+    batchId?: string | null
+  ): Promise<void> {
+    const page = this.requirePage(profileId, batchId)
+    const handle = await page.waitForSelector(selector, { timeout: options.timeoutMs })
+    if (!handle) {
+      throw new Error(`Элемент ${selector} не найден`)
+    }
+    if (options.scrollIntoView) {
+      await handle.evaluate((element) => {
+        element.scrollIntoView({ block: 'center', inline: 'nearest' })
+      })
+    }
+    if (options.force) {
+      await handle.evaluate((element) => {
+        if (element instanceof HTMLElement) {
+          element.click()
+        }
+      })
+      return
+    }
+    await handle.click()
+  }
+
+  async inspectPage(
+    profileId: string,
+    selectors: string[],
+    batchId?: string | null
+  ): Promise<PageInspectResult> {
+    const page = this.requirePage(profileId, batchId)
+    const matchedSelectors: string[] = []
+    for (const selector of selectors) {
+      try {
+        if (await page.$(selector)) {
+          matchedSelectors.push(selector)
+        }
+      } catch {
+        // Некорректный селектор не должен ронять очередь: шаг checkSession его пропускает.
+      }
+    }
+    return {
+      url: page.url(),
+      title: await page.title(),
+      text: await page.evaluate(() => document.body?.innerText ?? ''),
+      matchedSelectors
+    }
+  }
+
+  async captureScreenshot(profileId: string, filePath: string, batchId?: string | null): Promise<void> {
+    const page = this.requirePage(profileId, batchId)
+    mkdirSync(dirname(filePath), { recursive: true })
+    await page.screenshot({ path: filePath, fullPage: true })
   }
 
   async waitUntilClosed(
@@ -177,13 +336,13 @@ export class BrowserClient implements BrowserApi {
     throw new Error(`Профиль ${profileId} не закрылся за ${timeoutMs} мс`)
   }
 
-  private closePuppeteerSocket(profileId: string): void {
-    const socket = this.openSockets.get(profileId)
-    if (socket) {
-      socket.close()
-      this.openSockets.delete(profileId)
+  private requirePage(profileId: string, batchId?: string | null): Page {
+    this.guard.allowlistGuard(profileId, batchId)
+    const session = this.sessions.get(profileId)
+    if (!session) {
+      throw new Error(`Нет активного подключения ws.puppeteer для профиля ${profileId}`)
     }
-    this.puppeteerWs.delete(profileId)
+    return session.page
   }
 
   private async request<T>(
@@ -253,7 +412,10 @@ export class BrowserClient implements BrowserApi {
 
 export class DryRunBrowserClient implements BrowserApi {
   private readonly active = new Set<string>()
+  private readonly pages = new Map<string, DryPageState>()
   readonly puppeteerConnects: string[] = []
+  readonly gotoCalls: Array<{ profileId: string; url: string }> = []
+  pageFactory: ((profileId: string, url: string) => Partial<DryPageState> | void) | null = null
 
   constructor(
     private readonly guard: AllowlistGuard,
@@ -267,11 +429,18 @@ export class DryRunBrowserClient implements BrowserApi {
   async startProfile(profileId: string, batchId?: string | null): Promise<void> {
     this.guard.allowlistGuard(profileId, batchId)
     this.active.add(profileId)
+    this.pages.set(profileId, {
+      url: 'about:blank',
+      title: 'Dry-Run',
+      text: 'Dry-Run session',
+      selectors: new Set(['[role="main"]', 'body'])
+    })
   }
 
   async stopProfile(profileId: string, batchId?: string | null): Promise<void> {
     this.guard.allowlistGuard(profileId, batchId)
     this.active.delete(profileId)
+    this.pages.delete(profileId)
   }
 
   async isProfileActive(profileId: string, batchId?: string | null): Promise<boolean> {
@@ -287,6 +456,67 @@ export class DryRunBrowserClient implements BrowserApi {
     this.puppeteerConnects.push(profileId)
   }
 
+  async disconnectPuppeteer(profileId: string, batchId?: string | null): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+  }
+
+  async gotoUrl(profileId: string, url: string, batchId?: string | null): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+    assertHttpUrl(url)
+    this.gotoCalls.push({ profileId, url })
+    const current = this.requireDryPage(profileId)
+    const overlay = this.pageFactory?.(profileId, url) ?? {}
+    this.pages.set(profileId, {
+      url: overlay.url ?? url,
+      title: overlay.title ?? current.title,
+      text: overlay.text ?? current.text,
+      selectors: overlay.selectors ?? current.selectors
+    })
+  }
+
+  async waitForSelector(
+    profileId: string,
+    selector: string,
+    _timeoutMs: number,
+    batchId?: string | null,
+    _scrollIntoView?: boolean
+  ): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+    const page = this.requireDryPage(profileId)
+    if (!page.selectors.has(selector) && selector !== 'body') {
+      page.selectors.add(selector)
+    }
+  }
+
+  async clickSelector(
+    profileId: string,
+    selector: string,
+    options: ClickStepOptions,
+    batchId?: string | null
+  ): Promise<void> {
+    await this.waitForSelector(profileId, selector, options.timeoutMs, batchId, options.scrollIntoView)
+  }
+
+  async inspectPage(
+    profileId: string,
+    selectors: string[],
+    batchId?: string | null
+  ): Promise<PageInspectResult> {
+    this.guard.allowlistGuard(profileId, batchId)
+    const page = this.requireDryPage(profileId)
+    return {
+      url: page.url,
+      title: page.title,
+      text: page.text,
+      matchedSelectors: selectors.filter((selector) => page.selectors.has(selector))
+    }
+  }
+
+  async captureScreenshot(profileId: string, filePath: string, batchId?: string | null): Promise<void> {
+    this.guard.allowlistGuard(profileId, batchId)
+    writeScreenshotFile(filePath, DRY_RUN_PNG)
+  }
+
   async waitUntilClosed(
     profileId: string,
     batchId?: string | null,
@@ -300,5 +530,28 @@ export class DryRunBrowserClient implements BrowserApi {
 
   snapshotActive(): string[] {
     return [...this.active]
+  }
+
+  setDryPage(profileId: string, state: Partial<DryPageState> & { selectors?: Iterable<string> }): void {
+    const current = this.pages.get(profileId) ?? {
+      url: 'about:blank',
+      title: '',
+      text: '',
+      selectors: new Set<string>()
+    }
+    this.pages.set(profileId, {
+      url: state.url ?? current.url,
+      title: state.title ?? current.title,
+      text: state.text ?? current.text,
+      selectors: state.selectors ? new Set(state.selectors) : current.selectors
+    })
+  }
+
+  private requireDryPage(profileId: string): DryPageState {
+    const page = this.pages.get(profileId)
+    if (!page) {
+      throw new Error(`Dry-Run: страница профиля ${profileId} не открыта`)
+    }
+    return page
   }
 }

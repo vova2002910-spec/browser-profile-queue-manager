@@ -4,6 +4,7 @@ import type { SqliteDatabase } from './db'
 interface ProfileRow {
   id: string
   label: string
+  uid: string | null
   proxy_host: string | null
   proxy_port: number | null
   proxy_type: string | null
@@ -26,6 +27,7 @@ function mapRow(row: ProfileRow): AllowedProfile {
   return {
     id: row.id,
     label: row.label,
+    uid: row.uid,
     proxyHost: row.proxy_host,
     proxyPort: row.proxy_port,
     proxyType: (row.proxy_type as ProxyType | null) ?? null,
@@ -76,13 +78,14 @@ export class AllowlistRepo {
       this.db
         .prepare(
           `INSERT INTO allowed_profiles (
-            id, label, proxy_host, proxy_port, proxy_type, proxy_user, proxy_pass,
+            id, label, uid, proxy_host, proxy_port, proxy_type, proxy_user, proxy_pass,
             last_ip, proxy_status, enabled_for_queue, last_run_at, last_status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'unknown', ?, NULL, NULL, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'unknown', ?, NULL, NULL, ?, ?)`
         )
         .run(
           input.id,
           input.label?.trim() || input.id,
+          input.uid?.trim() || null,
           input.proxyHost ?? null,
           input.proxyPort ?? null,
           input.proxyType ?? null,
@@ -97,6 +100,7 @@ export class AllowlistRepo {
         .prepare(
           `UPDATE allowed_profiles SET
             label = ?,
+            uid = ?,
             proxy_host = ?,
             proxy_port = ?,
             proxy_type = ?,
@@ -108,6 +112,7 @@ export class AllowlistRepo {
         )
         .run(
           input.label?.trim() || existing.label,
+          input.uid === undefined ? existing.uid : input.uid?.trim() || null,
           input.proxyHost === undefined ? existing.proxyHost : input.proxyHost,
           input.proxyPort === undefined ? existing.proxyPort : input.proxyPort,
           input.proxyType === undefined ? existing.proxyType : input.proxyType,

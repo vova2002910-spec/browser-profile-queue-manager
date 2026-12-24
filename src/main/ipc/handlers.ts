@@ -6,6 +6,7 @@ import {
   createBatchSchema,
   logExportSchema,
   logFilterSchema,
+  manualActionSchema,
   profileCheckProxySchema,
   profileImportSchema,
   profileMetadataSyncSchema,
@@ -77,14 +78,14 @@ function broadcast(channel: string, payload: unknown): void {
   }
 }
 
-export function createRuntime(db: SqliteDatabase): AppRuntime {
+export function createRuntime(db: SqliteDatabase, screenshotsDir?: string): AppRuntime {
   const allowlist = new AllowlistRepo(db)
   const queue = new QueueRepo(db)
   const logs = new LogsRepo(db)
   const settings = new SettingsRepo(db)
   const guard = new AllowlistGuard(allowlist, logs)
   const checker = new ProxyChecker()
-  const runner = new TaskRunner({ guard, allowlist, queue, logs, checker })
+  const runner = new TaskRunner({ guard, allowlist, queue, logs, checker, screenshotsDir })
   const scheduler = new QueueScheduler({
     allowlist,
     queue,
@@ -350,6 +351,19 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
     })
   )
 
+  ipcMain.handle(IPC_CHANNELS.queueManualAction, (_event, payload: unknown) =>
+    wrap(() => {
+      const { taskId, action } = manualActionSchema.parse(payload)
+      runtime.scheduler.resolveManual(taskId, action)
+      runtime.logs.insert({
+        level: 'INFO',
+        category: 'scenario',
+        message: `Оператор выбрал «${action}» для задачи ${taskId}`
+      })
+      return runtime.scheduler.getSnapshot()
+    })
+  )
+
   ipcMain.handle(IPC_CHANNELS.logsList, (_event, payload: unknown) =>
     wrap(() => {
       const filter = payload === undefined ? {} : logFilterSchema.parse(payload)
@@ -378,7 +392,8 @@ export function registerIpcHandlers(runtime: AppRuntime): void {
           ...current.timings,
           ...(patch.timings ?? {}),
           maxConcurrency: 2
-        }
+        },
+        scenario: patch.scenario ?? current.scenario
       })
       if (runtime.scheduler.isRunning()) {
         throw new Error('Нельзя менять настройки во время выполнения очереди')

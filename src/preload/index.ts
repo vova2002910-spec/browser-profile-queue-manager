@@ -11,6 +11,7 @@ import type {
   ProfileMetadataSyncResult,
   ProfileUpsertInput,
   ProxyCheckResult,
+  ManualAction,
   QueueSnapshot,
   ScreenshotImportItem,
   Task
@@ -56,7 +57,9 @@ const api = {
       ipcRenderer.invoke(IPC_CHANNELS.queueStart, { batchId }),
     pause: (): Promise<QueueSnapshot> => ipcRenderer.invoke(IPC_CHANNELS.queuePause),
     resume: (): Promise<QueueSnapshot> => ipcRenderer.invoke(IPC_CHANNELS.queueResume),
-    emergencyStop: (): Promise<QueueSnapshot> => ipcRenderer.invoke(IPC_CHANNELS.queueEmergencyStop)
+    emergencyStop: (): Promise<QueueSnapshot> => ipcRenderer.invoke(IPC_CHANNELS.queueEmergencyStop),
+    manualAction: (taskId: string, action: ManualAction): Promise<QueueSnapshot> =>
+      ipcRenderer.invoke(IPC_CHANNELS.queueManualAction, { taskId, action })
   },
   logs: {
     list: (filter?: LogFilter): Promise<LogEntry[]> => ipcRenderer.invoke(IPC_CHANNELS.logsList, filter),

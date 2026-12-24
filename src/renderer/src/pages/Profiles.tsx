@@ -14,6 +14,7 @@ import { useAppStore } from '../store/useAppStore'
 const emptyForm = {
   id: '',
   label: '',
+  uid: '',
   proxyHost: '',
   proxyPort: '',
   proxyType: 'http' as ProxyType,
@@ -112,6 +113,7 @@ export function ProfilesPage(): JSX.Element {
       const payload = {
         id: form.id.trim(),
         label: form.label.trim() || form.id.trim(),
+        uid: form.uid.trim() || null,
         proxyHost: form.proxyHost.trim() || null,
         proxyPort: form.proxyPort ? Number(form.proxyPort) : null,
         proxyType: form.proxyHost.trim() ? form.proxyType : null,
@@ -136,6 +138,7 @@ export function ProfilesPage(): JSX.Element {
     setForm({
       id: profile.id,
       label: profile.label,
+      uid: profile.uid ?? '',
       proxyHost: profile.proxyHost ?? '',
       proxyPort: profile.proxyPort ? String(profile.proxyPort) : '',
       proxyType: profile.proxyType ?? 'http',
@@ -237,6 +240,7 @@ export function ProfilesPage(): JSX.Element {
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="profile_id" value={form.id} onChange={(id) => setForm({ ...form, id })} />
             <Field label="Метка" value={form.label} onChange={(label) => setForm({ ...form, label })} />
+            <Field label="uid для {uid}" value={form.uid} onChange={(uid) => setForm({ ...form, uid })} />
             <Field label="Proxy host" value={form.proxyHost} onChange={(proxyHost) => setForm({ ...form, proxyHost })} />
             <Field label="Proxy port" value={form.proxyPort} onChange={(proxyPort) => setForm({ ...form, proxyPort })} />
             <label className="text-sm text-slate-400">
@@ -323,6 +327,8 @@ export function ProfilesPage(): JSX.Element {
                 <td className="px-4 py-3">
                   <div className="font-medium text-white">{profile.label}</div>
                   <div className="font-mono text-xs text-slate-500">{profile.id}</div>
+                  {profile.uid ? <div className="font-mono text-xs text-slate-500">uid {profile.uid}</div> : null}
+                  {profile.lastStatus ? <div className="mt-1 text-xs text-slate-400">{profile.lastStatus}</div> : null}
                 </td>
                 <td className="px-4 py-3 text-slate-300">
                   {profile.proxyHost ? `${profile.proxyType}://${profile.proxyHost}:${profile.proxyPort}` : 'напрямую'}

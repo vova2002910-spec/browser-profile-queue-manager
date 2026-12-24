@@ -1,10 +1,11 @@
-import { Activity, ArrowLeftRight, ListTodo, ScrollText, Settings, Shield } from 'lucide-react'
+import { Activity, ArrowLeftRight, ListTodo, ScrollText, Settings, Shield, Workflow } from 'lucide-react'
 import { useEffect } from 'react'
 import { ConverterPage } from './pages/Converter'
 import { DashboardPage } from './pages/Dashboard'
 import { LogsPage } from './pages/Logs'
 import { ProfilesPage } from './pages/Profiles'
 import { QueuePage } from './pages/Queue'
+import { ScenarioPage } from './pages/Scenario'
 import { SettingsPage } from './pages/Settings'
 import { bindLiveEvents, useAppStore, type PageId } from './store/useAppStore'
 
@@ -12,6 +13,7 @@ const NAV: Array<{ id: PageId; label: string; icon: typeof Activity }> = [
   { id: 'dashboard', label: 'Панель', icon: Activity },
   { id: 'profiles', label: 'Профили', icon: Shield },
   { id: 'converter', label: 'Конвертер', icon: ArrowLeftRight },
+  { id: 'scenario', label: 'Сценарий', icon: Workflow },
   { id: 'queue', label: 'Очередь', icon: ListTodo },
   { id: 'logs', label: 'Журнал', icon: ScrollText },
   { id: 'settings', label: 'Настройки', icon: Settings }
@@ -74,6 +76,7 @@ export default function App(): JSX.Element {
         {page === 'dashboard' ? <DashboardPage /> : null}
         {page === 'profiles' ? <ProfilesPage /> : null}
         {page === 'converter' ? <ConverterPage /> : null}
+        {page === 'scenario' ? <ScenarioPage /> : null}
         {page === 'queue' ? <QueuePage /> : null}
         {page === 'logs' ? <LogsPage /> : null}
         {page === 'settings' ? <SettingsPage /> : null}
