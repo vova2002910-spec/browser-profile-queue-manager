@@ -82,11 +82,12 @@ npm run build:mac
 4. Убедитесь, что на панели одновременно занято не больше двух слотов.
 5. Нажмите Emergency Stop: закрываются только активные профили текущего запуска.
 6. Попытка обратиться к чужому `profile_id` пишет `GUARD_BLOCK` в журнал.
+7. На вкладке «Конвертер» вставьте строки `username|password|cookies_json|user_agent|uid` или перетащите `.txt`. Конвертация локальная, пароли и cookie в журнал не пишутся.
 
 ## Структура
 
 - `src/main` — Electron, SQLite, guard, планировщик, IPC
 - `src/preload` — безопасный `window.api`
 - `src/renderer` — React GUI
-- `src/shared` — типы, Zod-схемы, константы
+- `src/shared` — типы, Zod-схемы, константы, локальный конвертер аккаунтов
 - `tests` — unit-тесты
